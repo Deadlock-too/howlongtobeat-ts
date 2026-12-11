@@ -15,13 +15,13 @@ jobs:
       id-token: write # required for npm trusted publishing (OIDC)
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Note: no `registry-url` here on purpose. Passing it makes setup-node
       # write an .npmrc with a placeholder `_authToken`, which npm would use
       # instead of performing the OIDC exchange — breaking trusted publishing.
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -40,7 +40,7 @@ jobs:
       # OIDC trusted publishing (configured on npmjs.com), so no NPM_TOKEN is
       # needed and npm attaches provenance automatically.
       - name: Create release pull request or publish
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
           version: npm run version
           publish: npm run release
