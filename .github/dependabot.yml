@@ -1,0 +1,73 @@
+# Dependabot keeps this library's dependencies current, the same way it does in
+# the owner's other projects: a few grouped pull requests a week for what is
+# routine, a separate one per major.
+#
+# The routine ones merge themselves. `.github/workflows/automerge.yml` reads
+# the `update-type` of every dependency in the pull request's commit message
+# and rebase-merges once `ci.yml` is green — so the grouping below is also the
+# line between what lands on its own and what waits for a person: a major
+# matches no group, arrives alone, and is never merged by a workflow, and
+# neither is a 0.x minor (that job's header says why).
+#
+# Groups rather than one pull request, because a group is only as fast as its
+# slowest member: one package that breaks a check holds only its own group. The
+# minors of the 0.x packages, which the automerge never merges, get one of their
+# own for the same reason.
+#
+# A merged update is not a release. Nothing here writes a changeset, so it
+# reaches npm only with the next change that carries one, through
+# `.github/workflows/release.yml`; for a runtime dependency, the range in
+# `package.json` already lets whoever installs the library take a new minor or
+# patch without waiting for that.
+#
+# Every update waits a week after its release before Dependabot proposes it
+# (`cooldown`), so a hijacked release of a package — the way npm worms spread —
+# has been taken down before it could land here. Security updates ignore it.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    groups:
+      # A dependency joins the first group it matches, so the order matters.
+      #
+      # The minors of everything still below 1.0. Semver promises nothing there,
+      # so the automerge treats such a minor as a major and leaves it to a
+      # person; here they wait on their own, and their patches still fall
+      # through to `non-major`. The list is every direct dependency whose range
+      # in `package.json` starts at 0: keep the two in agreement.
+      zero-minor:
+        patterns:
+          - '@changesets/changelog-github'
+          - tsdown
+        update-types:
+          - minor
+      non-major:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    groups:
+      actions:
+        patterns:
+          - '*'
