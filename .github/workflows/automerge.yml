@@ -1,0 +1,130 @@
+name: Auto-merge
+
+# The last step of the dependency loop. Every Monday Dependabot opens a grouped
+# pull request for what is minor and patch, and `ci.yml` proves it lints, tests,
+# builds and still imports from both module systems. When that is green there
+# is nothing left for a person to decide, and a person merging it by hand every
+# week is how a dependency bot gets muted.
+#
+# It merges only when all of these hold:
+#   - Dependabot opened the pull request, and nothing has been pushed to it
+#     since the run that woke this job;
+#   - every dependency in it is a minor or a patch, read from the `update-type`
+#     lines of Dependabot's commit message — the machine-readable half of what
+#     it writes. A major anywhere in the group means a person merges;
+#   - no minor lands on a 0.x version. Semver promises nothing below 1.0, and
+#     packages use the minor there as their major, so it may break an API while
+#     Dependabot calls it a minor;
+#   - `CI` concluded `success` on the pull request's head;
+#   - the head already contains the tip of `main`, asked of the compare API, so
+#     the run that passed describes the tree that would land;
+#   - GitHub agrees it is mergeable.
+#
+# Rebase, not a merge commit, and the branch is deleted afterwards. Then one
+# dispatch of `ci.yml` on `main`, because a push made with the workflow token
+# starts no workflows and the merge would otherwise be the one commit on `main`
+# CI never ran for. `release.yml` is deliberately not dispatched: a Dependabot
+# update carries no changeset, so it has nothing to release.
+#
+# What this is not: a gate. It never touches a pull request a person opened or
+# a major Dependabot opened — those it names in the log and leaves. It checks
+# nothing out and runs nothing from the branch, which is what makes it safe to
+# run with write permissions on a public repository.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  # The dispatch after a merge.
+  actions: write
+
+concurrency:
+  group: automerge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge when everything agrees
+    # Only a successful run of a pull request is worth looking at; `ci.yml`
+    # also runs on pushes to `main`.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Merge if every check agrees, otherwise say what is missing
+        run: |
+          owner="${REPO%%/*}"
+          pr=$(gh api "repos/$REPO/pulls?state=open&head=$owner:$BRANCH" \
+            --jq '.[0] | select(. != null) | "\(.number) \(.head.sha) \(.user.login)"')
+          if [ -z "$pr" ]; then
+            echo "No open pull request for $BRANCH — merged already, or closed. Nothing to do."
+            exit 0
+          fi
+          read -r number sha login <<< "$pr"
+
+          if [ "$login" != 'dependabot[bot]' ]; then
+            echo "#$number was opened by $login, not Dependabot — left for a person."
+            exit 0
+          fi
+          if [ "$sha" != "$HEAD" ]; then
+            echo "#$number has moved on to ${sha:0:7} since CI ran on ${HEAD:0:7} — that push has its own run."
+            exit 0
+          fi
+
+          # The semver verdict, from the block Dependabot writes for machines.
+          types=$(gh api "repos/$REPO/commits/$sha" --jq '.commit.message' |
+            grep -E '^\s*update-type: ' | sed -E 's/.*update-type: *//' | sort | uniq -c | sed -E 's/^ +//')
+          if [ -z "$types" ]; then
+            echo "#$number carries no update-type in its commit message — not a shape this job merges."
+            exit 0
+          fi
+          echo "Update types in #$number:"
+          echo "$types" | sed 's/^/  /'
+          if echo "$types" | grep -qvE ' version-update:semver-(minor|patch)$'; then
+            echo "#$number is not all minor and patch — a person merges a major."
+            exit 0
+          fi
+
+          # One line per dependency: name, the version it moves to, update type.
+          deps=$(gh api "repos/$REPO/commits/$sha" --jq '.commit.message' | awk '
+            /^- dependency-name: / { if (name != "") print name, version, type; name = $3; version = ""; type = "" }
+            /^  dependency-version: / { version = $2 }
+            /^  update-type: / { type = $2 }
+            END { if (name != "") print name, version, type }' | tr -d '"')
+          zero=$(echo "$deps" | awk '$3 == "version-update:semver-minor" && $2 ~ /^0\./ { print $1 " " $2 }')
+          if [ -n "$zero" ]; then
+            echo "#$number moves a 0.x package by a minor, which below 1.0 is a major — a person merges it:"
+            echo "$zero" | sed 's/^/  /'
+            exit 0
+          fi
+
+          # Asked directly: does the head already contain main's tip?
+          tip=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
+          relation=$(gh api "repos/$REPO/compare/$tip...$sha" --jq '.status')
+          if [ "$relation" != ahead ] && [ "$relation" != identical ]; then
+            echo "main is at ${tip:0:7} and #$number does not contain it ($relation) — CI passed on an older merge."
+            exit 0
+          fi
+
+          mergeable=$(gh pr view "$number" --repo "$REPO" --json mergeable --jq '.mergeable')
+          if [ "$mergeable" != MERGEABLE ]; then
+            echo "GitHub reports #$number as $mergeable — not merging."
+            exit 0
+          fi
+
+          gh pr merge "$number" --repo "$REPO" --rebase --delete-branch
+          echo "Merged #$number (${sha:0:7})."
+
+          gh workflow run ci.yml --repo "$REPO" --ref main
+          echo "Dispatched CI on main."
