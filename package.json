@@ -71,7 +71,7 @@
     "ts-jest": "^29.4.11",
     "ts-node": "^10.9.2",
     "tsdown": "^0.21.10",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "typescript-eslint": "^8.61.1"
   },
   "dependencies": {
