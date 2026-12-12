@@ -1,7 +1,7 @@
 import { describe, expect, test } from '@jest/globals'
 import { readFileSync } from 'node:fs'
 import { HowLongToBeatService, SearchModifier, ScraperError, toHours } from '../src'
-import { type InitResponse, getMatchScore, getSimilarity } from '../src'
+import { type InitResponse, type ScraperOptions, getMatchScore, getSimilarity } from '../src'
 import { parseGamePage, parseJsonResult } from '../src/lib/parser'
 import { normalize } from '../src/lib/utils'
 import { HttpClient, HttpError, type FetchLike, clampSimilarity } from '@deadlock-too/scrape-kit'
@@ -101,6 +101,49 @@ describe('HowLongToBeatService – request building', () => {
     const result = await service.search('Elden Ring', { modifier: SearchModifier.HIDE_DLC })
     expect(result.success).toBe(true)
     expect(JSON.parse(sentBody!).searchOptions.games.modifier).toBe(SearchModifier.HIDE_DLC)
+  })
+})
+
+// The User-Agent is what decides whether HowLongToBeat serves data or its bot
+// challenge: a client that names itself passes, a browser string does not.
+describe('HowLongToBeatService – User-Agent', () => {
+  /** Runs a search and a game lookup, collecting the User-Agent of every request. */
+  async function userAgentsSent(options: ScraperOptions) {
+    const seen: (string | null)[] = []
+    const fetchFn: FetchLike = async (input, init) => {
+      seen.push(new Headers(init?.headers).get('User-Agent'))
+      const url = String(input)
+      if (isInitUrl(url)) return new Response(AUTH_BODY)
+      if (isSearchUrl(url)) return new Response(searchFixture)
+      return new Response(gamePageFixture)
+    }
+    const service = new HowLongToBeatService({ ...options, fetch: fetchFn, retries: 0 })
+    expect((await service.search('Elden Ring')).success).toBe(true)
+    expect((await service.getById(68151)).success).toBe(true)
+    return seen
+  }
+
+  test('names the library on every request by default, instead of posing as a browser', async () => {
+    const seen = await userAgentsSent({})
+    expect(seen).toHaveLength(3)
+    for (const ua of seen) expect(ua).toBe(HowLongToBeatService.USER_AGENT)
+    expect(HowLongToBeatService.USER_AGENT).toMatch(/^howlongtobeat-ts\b/)
+  })
+
+  test('keeps the default when only a similarity threshold is passed', () => {
+    const service = new HowLongToBeatService(0.8) as unknown as { http: HttpClient; minSimilarity: number }
+    expect(service.minSimilarity).toBe(0.8)
+    expect(service.http.randomUserAgent()).toBe(HowLongToBeatService.USER_AGENT)
+  })
+
+  test('an explicitly undefined userAgents still gets the default, not browser strings', async () => {
+    const seen = await userAgentsSent({ userAgents: undefined })
+    for (const ua of seen) expect(ua).toBe(HowLongToBeatService.USER_AGENT)
+  })
+
+  test('a caller-supplied userAgents pool replaces the default', async () => {
+    const seen = await userAgentsSent({ userAgents: ['my-app/1.0'] })
+    for (const ua of seen) expect(ua).toBe('my-app/1.0')
   })
 })
 
@@ -262,6 +305,49 @@ describe('HowLongToBeatService – failure classification', () => {
         kind: 'http',
         status: 500,
       })
+    })
+  })
+
+  // Since December 2026 HowLongToBeat's CDN answers a browser-like client with
+  // a "Client Challenge" page and a 200. That is a refusal, not a change of
+  // shape, so it must not read as a parse failure.
+  describe('the source refused the request with its bot challenge', () => {
+    const challenge = () =>
+      new Response(
+        '<!doctype html><html lang="en"><head>' +
+          '<link href="/_fs-ch-1T1wmsGaOgGaSxcX/assets/styles.css" rel="stylesheet" />' +
+          '<title>Client Challenge</title></head><body></body></html>',
+        { headers: { 'content-type': 'text/html; charset=utf-8' } },
+      )
+
+    test('a challenge from the init endpoint reports a refusal, not a parse failure', async () => {
+      const service = makeService([{ match: isInitUrl, respond: challenge }])
+      const result = await service.search('Elden Ring')
+      expect(result).toEqual({
+        success: false,
+        error:
+          'HowLongToBeat refused the init request with its bot challenge page ' +
+          '(a browser-like User-Agent is the usual trigger)',
+        kind: 'http',
+      })
+    })
+
+    test('a challenge from the search endpoint reports a refusal', async () => {
+      const service = makeService([initRoute(), { match: isSearchUrl, respond: challenge }])
+      const result = await service.search('Elden Ring')
+      expect(result.success).toBe(false)
+      if (result.success) throw new Error('expected failure')
+      expect(result.kind).toBe('http')
+      expect(result.error).toMatch(/refused the search request with its bot challenge/)
+    })
+
+    test('a challenge in place of the game page reports a refusal', async () => {
+      const service = makeService([{ match: (u) => u.includes('/game/'), respond: challenge }])
+      const result = await service.getById(68151)
+      expect(result.success).toBe(false)
+      if (result.success) throw new Error('expected failure')
+      expect(result.kind).toBe('http')
+      expect(result.error).toMatch(/refused the game page request with its bot challenge/)
     })
   })
 

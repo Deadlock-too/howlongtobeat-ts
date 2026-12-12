@@ -74,9 +74,10 @@ if (!results.success) {
       // Could not reach HowLongToBeat at all — a retry may well succeed.
       break
     case 'http':
-      // HowLongToBeat answered with an error status; `status` is set.
-      // 403 usually means the caller's IP range is blocked, 429 rate-limited.
-      console.error(`HowLongToBeat returned ${results.status}`)
+      // HowLongToBeat refused the request. Usually `status` is set: 403 means
+      // the caller is blocked, 429 rate-limited. With no `status`, it answered
+      // with its bot challenge page (see "User-Agent" below).
+      console.error(`HowLongToBeat refused the request: ${results.error}`)
       break
     case 'parse':
       // HowLongToBeat answered, but the response could not be read: the site
@@ -92,15 +93,15 @@ if (!results.success) {
 }
 ```
 
-| `kind`      | What happened                                               | Where the fix lives |
-| ----------- | ----------------------------------------------------------- | ------------------- |
-| `input`     | Arguments rejected before any request was made              | your call site      |
-| `transport` | The round trip never completed — DNS, refused, reset, TLS   | the network         |
-| `timeout`   | The per-request deadline elapsed                            | the network         |
-| `aborted`   | Your `AbortSignal` fired                                    | your call site      |
-| `http`      | HowLongToBeat answered with a non-2xx status (see `status`) | HowLongToBeat       |
-| `parse`     | The response could not be understood                        | this library        |
-| `unknown`   | Could not be attributed to any of the above                 | —                   |
+| `kind`      | What happened                                                   | Where the fix lives |
+| ----------- | --------------------------------------------------------------- | ------------------- |
+| `input`     | Arguments rejected before any request was made                  | your call site      |
+| `transport` | The round trip never completed — DNS, refused, reset, TLS       | the network         |
+| `timeout`   | The per-request deadline elapsed                                | the network         |
+| `aborted`   | Your `AbortSignal` fired                                        | your call site      |
+| `http`      | HowLongToBeat refused: a non-2xx `status`, or its bot challenge | HowLongToBeat       |
+| `parse`     | The response could not be understood                            | this library        |
+| `unknown`   | Could not be attributed to any of the above                     | —                   |
 
 `FailureKind` also includes `'notFound'`, which this library never produces — a search that matches nothing succeeds with an empty array, and `searchOne` / `getById` succeed with `null`.
 
@@ -136,6 +137,14 @@ const hltb = new HowLongToBeatService({
 const controller = new AbortController()
 const promise = hltb.search('Halo', { signal: controller.signal })
 controller.abort()
+```
+
+### User-Agent
+
+Every request names the library: `User-Agent: howlongtobeat-ts (+https://github.com/Deadlock-too/howlongtobeat-ts)`, also exported as `HowLongToBeatService.USER_AGENT`. Since December 2026 HowLongToBeat answers browser and curl User-Agents with a bot challenge page instead of data, while a client that says who it is gets the data. `userAgents` replaces the default, so set it to name your own application; a browser string there brings the challenge back.
+
+```typescript
+const hltb = new HowLongToBeatService({ userAgents: ['my-app/1.0 (+https://example.com)'] })
 ```
 
 ## API
