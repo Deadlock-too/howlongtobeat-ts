@@ -519,6 +519,9 @@ describe('HowLongToBeatService – searchOne & getById', () => {
     if (!result.success) throw new Error('expected success')
     expect(result.data?.name).toBe('Elden Ring')
     expect(result.data?.mainTime).toBe(208800)
+    // The game page sends the release as a date; the entry still carries the year.
+    expect(result.data?.raw.release_world).toBe('2022-02-25')
+    expect(result.data?.releaseYear).toBe(2022)
   })
 
   test('getById returns null when the page has no matching entry', async () => {
@@ -580,6 +583,24 @@ describe('parser', () => {
   test('parseGamePage throws when the embedded payload is not valid JSON', () => {
     const html = '<script id="__NEXT_DATA__" type="application/json">{ not json }</script>'
     expect(() => parseGamePage(html, 68151)).toThrow(ScraperError)
+  })
+
+  test('search entries keep the numeric release year the search API sends', () => {
+    const [entry] = parseJsonResult(searchFixture, 'Elden Ring', 0.5)
+    expect(entry.raw.release_world).toBe(2022)
+    expect(entry.releaseYear).toBe(2022)
+  })
+
+  test('a release with no readable year maps to 0', () => {
+    const payload = JSON.parse(searchFixture)
+    const { release_world: _, ...withoutRelease } = payload.data[0]
+    payload.data = [
+      { ...payload.data[0], release_world: '' },
+      { ...payload.data[0], release_world: 'TBA' },
+      withoutRelease,
+    ]
+    const entries = parseJsonResult(JSON.stringify(payload), 'Elden Ring', 0.5)
+    expect(entries.map((e) => e.releaseYear)).toEqual([0, 0, 0])
   })
 
   test('maps an entry with no platform or image to empty platforms and no imageUrl', () => {

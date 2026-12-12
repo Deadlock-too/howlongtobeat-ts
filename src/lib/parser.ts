@@ -99,9 +99,22 @@ function mapEntry(data: HowLongToBeatResultEntry, searchKey: string): HowLongToB
     coopCount: data.comp_lvl_co ? data.invested_co_count : undefined,
     multiplayerCount: data.comp_lvl_mp ? data.invested_mp_count : undefined,
     platforms: data.profile_platform ? data.profile_platform.split(', ') : [],
-    releaseYear: data.release_world,
+    releaseYear: releaseYearOf(data.release_world),
     raw: data,
     imageUrl: data.game_image ? IMAGE_URL_PREFIX + data.game_image : undefined,
     similarity: Math.max(getMatchScore(data.game_name, searchKey), getMatchScore(data.game_alias, searchKey)),
   }
+}
+
+/**
+ * HowLongToBeat sends `release_world` in two shapes: the search API as the
+ * year (`2022`), the game page, since late 2026, as a date (`"2022-02-25"`).
+ * Both become the year, so `releaseYear` is a number whichever method found
+ * the entry. A value with no readable year becomes 0, which is what the search
+ * API sends for a game with no release date.
+ */
+function releaseYearOf(value: number | string | undefined): number {
+  if (typeof value === 'number') return value
+  const year = /^\d{4}/.exec(value ?? '')
+  return year ? Number(year[0]) : 0
 }
