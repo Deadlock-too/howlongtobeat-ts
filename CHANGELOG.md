@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.2
+
+### Patch Changes
+
+- [#41](https://github.com/Deadlock-too/howlongtobeat-ts/pull/41) [`cf5d3ff`](https://github.com/Deadlock-too/howlongtobeat-ts/commit/cf5d3ff1943589dceeffbe6c1e55691cf924e41e) Thanks [@Deadlock-too](https://github.com/Deadlock-too)! - Search and `getById` work again. Since December 2026 HowLongToBeat answers browser User-Agents with a bot challenge page instead of data, and the library rotated browser User-Agents, so every search failed with a JSON parse error. Requests now name the library (`HowLongToBeatService.USER_AGENT`), which HowLongToBeat serves; pass `userAgents` to name your own application instead. When the challenge page does come back, the failure is reported as a refusal (`kind: 'http'`, no `status`) rather than as a parse failure.
+
+- [#43](https://github.com/Deadlock-too/howlongtobeat-ts/pull/43) [`62d3db4`](https://github.com/Deadlock-too/howlongtobeat-ts/commit/62d3db43365c7b3c3eba8f159d84371fd5463ece) Thanks [@Deadlock-too](https://github.com/Deadlock-too)! - `getById` returns `releaseYear` as a number again. HowLongToBeat's game page now sends the release as a date (`"2022-02-25"`) where it used to send the year, and the library passed it through, so `releaseYear` held a string despite its `number` type. Both shapes now become the year, and 0 when there is none. `raw.release_world` is typed `number | string` to match what HowLongToBeat actually sends.
+
 ## 1.3.1
 
 ### Patch Changes
