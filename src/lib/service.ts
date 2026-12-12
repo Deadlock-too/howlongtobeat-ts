@@ -27,7 +27,43 @@ export interface HltbSearchOptions {
   signal?: AbortSignal
 }
 
+/**
+ * Markers of the bot-protection page HowLongToBeat's CDN (Fastly) serves in
+ * place of the data: a "Client Challenge" HTML page, with status 200, whose
+ * assets live under `/_fs-ch-…/`.
+ */
+const CHALLENGE_PAGE = /<title>\s*Client Challenge\s*<\/title>|\/_fs-ch-/i
+
+/**
+ * Throws when HowLongToBeat answered with its bot challenge instead of data.
+ *
+ * The challenge arrives with status 200, so without this check it surfaced as a
+ * JSON or page parse failure, which reads as "the site changed shape" when what
+ * happened is that the request was refused.
+ */
+function assertNotChallenged(body: string, request: string): void {
+  if (CHALLENGE_PAGE.test(body)) {
+    throw new ScraperError(
+      `HowLongToBeat refused the ${request} request with its bot challenge page ` +
+        '(a browser-like User-Agent is the usual trigger)',
+      undefined,
+      // A refusal, not a change of shape: `http` is the kind scrape-kit has for
+      // "the source answered but would not serve this request". No status, as
+      // the challenge comes with a 200.
+      'http',
+    )
+  }
+}
+
 export class HowLongToBeatService extends BaseScraperService {
+  /**
+   * The User-Agent sent by default. Since December 2026 HowLongToBeat answers
+   * browser and curl User-Agents with a bot challenge, while a client that
+   * names itself gets the data, so the library says who it is instead of
+   * rotating browser strings. Pass `userAgents` to override it.
+   */
+  static USER_AGENT = 'howlongtobeat-ts (+https://github.com/Deadlock-too/howlongtobeat-ts)'
+
   static BASE_URL = 'https://howlongtobeat.com/'
   static get REFERER_HEADER() {
     return HowLongToBeatService.BASE_URL
@@ -40,7 +76,8 @@ export class HowLongToBeatService extends BaseScraperService {
   }
 
   constructor(options: number | ScraperOptions = {}) {
-    super(options)
+    const opts = typeof options === 'number' ? { minSimilarity: options } : options
+    super({ ...opts, userAgents: opts.userAgents ?? [HowLongToBeatService.USER_AGENT] })
   }
 
   async search(searchKey: string, options: HltbSearchOptions = {}): Promise<SearchResult> {
@@ -118,7 +155,9 @@ export class HowLongToBeatService extends BaseScraperService {
     if (!response.ok) {
       throw new HttpError(`Search request failed with status ${response.status}`, response.status)
     }
-    return response.text()
+    const body = await response.text()
+    assertNotChallenged(body, 'search')
+    return body
   }
 
   private async sendGamePageRequest(id: number, signal?: AbortSignal): Promise<string> {
@@ -130,7 +169,9 @@ export class HowLongToBeatService extends BaseScraperService {
     if (!response.ok) {
       throw new HttpError(`Game page request failed with status ${response.status}`, response.status)
     }
-    return response.text()
+    const body = await response.text()
+    assertNotChallenged(body, 'game page')
+    return body
   }
 
   /**
@@ -150,9 +191,12 @@ export class HowLongToBeatService extends BaseScraperService {
       throw new HttpError(`Init request failed with status ${response.status}`, response.status)
     }
 
+    const body = await response.text()
+    assertNotChallenged(body, 'init')
+
     let json: { token?: unknown }
     try {
-      json = (await response.json()) as { token?: unknown }
+      json = JSON.parse(body) as { token?: unknown }
     } catch (error) {
       throw new ScraperError('Failed to parse the HowLongToBeat init response as JSON', error)
     }

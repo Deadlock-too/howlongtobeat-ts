@@ -41,8 +41,8 @@ beforeAll(() => {
 describe('Integration – HowLongToBeatService', () => {
   test('fetches game data from HowLongToBeat', async () => {
     const result = await service.search('Elden Ring')
-
-    expect(result.success).toBe(true)
+    // Throw before asserting: `expect(success).toBe(true)` alone logs only
+    // "Received: false" and hides why the live site turned the request down.
     if (!result.success) throw new Error(result.error)
 
     const entry = result.data[0]
@@ -61,15 +61,12 @@ describe('Integration – HowLongToBeatService', () => {
 
   test('returns an empty result set for an unknown game', async () => {
     const result = await service.search('ThisGameDoesNotExist')
-
-    expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error)
     expect(result.data).toHaveLength(0)
   })
 
   test('fetches a game directly by id', async () => {
     const result = await service.getById(68151)
-    expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error)
     expect(result.data?.name).toBe('Elden Ring')
   })
