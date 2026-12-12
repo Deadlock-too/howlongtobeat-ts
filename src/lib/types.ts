@@ -54,6 +54,7 @@ export type HowLongToBeatEntry = {
   similarity: number
   /** The raw, typed entry exactly as returned by HowLongToBeat. */
   raw: HowLongToBeatResultEntry
+  /** The year of the worldwide release, whichever method found the entry; 0 when unknown. */
   releaseYear: number
 }
 
@@ -89,5 +90,6 @@ export type HowLongToBeatResultEntry = {
   count_retired: number
   profile_platform: string
   profile_popular: number
-  release_world: number
+  /** The year from the search API (`2022`), a date from the game page (`"2022-02-25"`). */
+  release_world: number | string
 }

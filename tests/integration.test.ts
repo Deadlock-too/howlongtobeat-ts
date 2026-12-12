@@ -69,6 +69,9 @@ describe('Integration – HowLongToBeatService', () => {
     const result = await service.getById(68151)
     if (!result.success) throw new Error(result.error)
     expect(result.data?.name).toBe('Elden Ring')
+    // The game page sends the release as a date, the search API as a year:
+    // both have to come out as the same number.
+    expect(result.data?.releaseYear).toBe(2022)
   })
 })
 
