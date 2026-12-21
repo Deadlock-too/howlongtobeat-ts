@@ -178,9 +178,10 @@ export class HowLongToBeatService extends BaseScraperService {
    * Fetches the short-lived credentials the search endpoint requires.
    *
    * This throws rather than returning `null`: it is the request most likely to
-   * be the one a caller actually hits (HowLongToBeat blocks datacentre IP
-   * ranges here), and swallowing the reason left a 403, a DNS failure and a
-   * restructured init payload indistinguishable from one another.
+   * be the one a caller actually hits (every search starts here, so a refusal
+   * by HowLongToBeat shows up here first), and swallowing the reason left a
+   * 403, a DNS failure and a restructured init payload indistinguishable from
+   * one another.
    */
   private async getAuthInfo(signal?: AbortSignal): Promise<InitResponse> {
     const userAgent = this.http.randomUserAgent()
