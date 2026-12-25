@@ -17,20 +17,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Trusted publishing (OIDC) requires npm >= 11.5.1, which the Node in
+      # `.nvmrc` ships, so npm is not upgraded here.
+      #
       # Note: no `registry-url` here on purpose. Passing it makes setup-node
       # write an .npmrc with a placeholder `_authToken`, which npm would use
       # instead of performing the OIDC exchange — breaking trusted publishing.
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
-
-      # Trusted publishing (OIDC) requires npm >= 11.5.1; Node 22 ships npm 10.
-      # Pinned to the 11.x line so a future npm major can't change OIDC behavior
-      # from under us.
-      - name: Upgrade npm
-        run: npm install -g "npm@^11.5.1"
 
       - name: Install dependencies
         run: npm ci
