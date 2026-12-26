@@ -1,0 +1,142 @@
+name: Try a package
+
+# Runs the tests and the build with a version of a dependency that is not on npm
+# yet: the tarball that the dependency's own `package.yml` packs for each of its
+# pull requests. It answers, before that version is released, whether it breaks
+# this package. Started by hand, and it commits nothing:
+#
+#   gh workflow run try-package.yml -f pull_request=<number>
+#
+# The tarball carries the version already in the dependency's `package.json`,
+# often the published one, so a version number does not say which of the two npm
+# installed. The files do: the job compares every installed copy with the
+# tarball and fails when one differs, as it does when the new version is outside
+# the range another package asks for and npm keeps the published one beside it.
+#
+# The code comes from a pull request, which anyone can open. Hence a token that
+# can only read, given to no step that runs that code, no secrets, and no cache:
+# a run started on `main` would write one that every branch then reads, the
+# release included. Not using a cache is half of that, since the runner's own
+# processes hold a key that writes one, and its user has `sudo`. So the code runs
+# as another user, which has neither, on a copy of the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: The repository of the dependency, as owner/name
+        required: true
+        default: Deadlock-too/scrape-kit
+      pull_request:
+        description: The number of its pull request
+      run:
+        description: Or the id of a run of its package.yml
+
+run-name: >-
+  Try ${{ inputs.repository }}${{ inputs.run && format(' run {0}', inputs.run) || format('#{0}', inputs.pull_request) }}
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: Test and build with it
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # It caches on its own when `package.json` names a package manager.
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      # Without scripts, because `prepare` builds, and the build comes below.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # This repository's own token is enough: the artifacts of a public
+      # repository are for any signed-in caller.
+      - name: Download the package
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+          RUN: ${{ inputs.run }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "The repository is written owner/name."
+          [[ "$PULL_REQUEST/$RUN" =~ ^([0-9]+/|/[0-9]+)$ ]] || fail "Give the number of a pull request or the id of a run, one of the two."
+
+          if [ -z "$RUN" ]; then
+            head=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq .head.sha)
+            RUN=$(gh api "repos/$REPOSITORY/actions/workflows/package.yml/runs?head_sha=$head&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+            [ -n "$RUN" ] || fail "package.yml has no successful run on $head, the head of $REPOSITORY#$PULL_REQUEST. Start it on that branch."
+          fi
+          commit=$(gh api "repos/$REPOSITORY/actions/runs/$RUN" --jq .head_sha)
+
+          gh run download "$RUN" --repo "$REPOSITORY" --name npm-package --dir "$RUNNER_TEMP/package" ||
+            fail "Run $RUN of $REPOSITORY has no npm-package artifact left: they last a week. Start its package.yml again."
+          files=("$RUNNER_TEMP"/package/*.tgz)
+          [ "${#files[@]}" = 1 ] || fail "The artifact holds ${#files[@]} tarballs instead of one."
+
+          echo "tarball=${files[0]}" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "run=https://github.com/$REPOSITORY/actions/runs/$RUN" >> "$GITHUB_OUTPUT"
+
+      - name: Hand a copy of the repository to a user with no rights here
+        env:
+          TARBALL: ${{ steps.package.outputs.tarball }}
+        run: |
+          sudo useradd --create-home guest
+          sudo cp -a "$GITHUB_WORKSPACE" /home/guest/repository
+          sudo cp "$TARBALL" /home/guest/
+          sudo chown -R guest: /home/guest
+          sudo chmod 755 /home/guest
+          chmod 700 "$HOME"
+
+      # Without scripts, so none of the package's code has run when its files are
+      # compared.
+      - name: Install the package over the published one
+        env:
+          TARBALL: ${{ steps.package.outputs.tarball }}
+          COMMIT: ${{ steps.package.outputs.commit }}
+          RUN_URL: ${{ steps.package.outputs.run }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          packed="$RUNNER_TEMP/unpacked"
+          mkdir "$packed"
+          tar -xzf "$TARBALL" -C "$packed" --strip-components=1
+          name=$(jq -r .name "$packed/package.json")
+          version=$(jq -r .version "$packed/package.json")
+          [[ "$name" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$ ]] || fail "The tarball has no valid package name."
+
+          cd /home/guest/repository
+          copies() { find . -type d -path "*/node_modules/$name" -prune; }
+          [ -n "$(copies)" ] || fail "Nothing here depends on $name."
+
+          sudo -H -u guest env "PATH=$PATH" npm install --no-save --ignore-scripts --no-audit --no-fund "/home/guest/$(basename "$TARBALL")"
+
+          copies | while read -r copy; do
+            diff -r "$packed" "$copy" > /dev/null || fail "$copy is not the package under test: it is $(jq -r .version "$copy/package.json") from npm."
+            echo "$copy is the package under test."
+          done
+
+          {
+            echo "Tried \`$name\` $version from a pull request, not from npm:"
+            echo
+            echo "- Commit: \`$COMMIT\`, merged into its base if a pull request started the run"
+            echo "- Packed by: $RUN_URL"
+            echo "- Tarball: \`$(basename "$TARBALL")\`, sha256 \`$(sha256sum "$TARBALL" | cut -d' ' -f1)\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Unit tests
+        run: sudo -H -u guest env -C /home/guest/repository "PATH=$PATH" CI=true npm test
+
+      - name: Build and import it from ESM and from CommonJS
+        run: sudo -H -u guest env -C /home/guest/repository "PATH=$PATH" CI=true npm run test:smoke

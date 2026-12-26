@@ -34,6 +34,8 @@ Before opening a pull request, run what `.github/workflows/ci.yml` runs — lint
 
 **Every pull request packs what it would release.** `.github/workflows/package.yml` runs `npm pack`, installs the tarball in an empty folder, and keeps it for a week as the `npm-package` artifact of its run, to try in a project that uses the library before the release. Its header says how to get it from a pull request. It publishes nothing.
 
+**A version of scrape-kit is tried here before it is released.** `gh workflow run try-package.yml -f pull_request=<number>` starts `.github/workflows/try-package.yml`, which takes the tarball scrape-kit packed for that pull request, installs it over the published one and runs the unit tests, the build and the smoke test. Its summary names the commit and the tarball it tried, and it fails when npm kept the published package. It commits nothing.
+
 ## Git
 
 **Git follows the rules Index sends.** How a branch is named, how a pull request is opened and described, whose commits they are, what a commit message says and how a rewrite keeps its dates are written once, in the instructions the Index MCP server gives every agent connected to it (they are written down in Index's own repository), so that the owner's repositories cannot drift apart again: the branch named after the task's key (`feat/k3m9qa-login-github`), a pull request the owner merges with "Rebase and merge", the owner as author and committer with one `Co-Authored-By` trailer and no link, English commit messages, a description with no link to the session. An agent without Index connected asks the owner before its first commit. What follows is only what this repository adds to them.
