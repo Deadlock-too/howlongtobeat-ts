@@ -1,0 +1,76 @@
+name: Package
+
+# Packs what a pull request would release, so that it can be installed and tried
+# in a project that uses the library before anything reaches npm. The tarball is
+# the `npm-package` artifact of the run. With the commit at the head of the pull
+# request, in full:
+#
+#   run=$(gh run list --repo <owner>/<repo> --workflow package.yml \
+#     --commit <sha> --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+#   gh run download "$run" --repo <owner>/<repo> --name npm-package --dir <folder>
+#   npm install <folder>/*.tgz
+#
+# GitHub serves artifacts only to a signed-in caller, even from a public
+# repository, so the artifact has no address `npm install` can take directly.
+#
+# The tarball keeps the version in `package.json`: a prerelease version would
+# not satisfy the range of a package that depends on this one, and npm would
+# install the published version beside it.
+#
+# The code comes from the pull request, which anyone can open. Hence
+# `pull_request` and never `pull_request_target`, a token that can only read,
+# and no secrets.
+on:
+  pull_request:
+  # For a branch whose pull request started no workflows, as "Version Packages"
+  # does not, or whose artifact has expired.
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Pack and install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Without scripts, because `npm pack` runs `prepare`, which builds.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Pack
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+
+      # What the tests cannot see: a file missing from the tarball, or an entry
+      # in `exports` that points nowhere.
+      - name: Install it in an empty folder and import it
+        run: |
+          name=$(node -p "require('./package.json').name")
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          npm init --yes > /dev/null
+          npm install "$RUNNER_TEMP"/package/*.tgz
+          node --input-type=module -e "console.log('ESM:', Object.keys(await import('$name')).join(', '))"
+          node --input-type=commonjs -e "console.log('CommonJS:', Object.keys(require('$name')).join(', '))"
+
+      - name: Upload the tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          # `cleanup.yml` deletes a successful run, and its artifacts, after a week.
+          retention-days: 7
