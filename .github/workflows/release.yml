@@ -15,7 +15,7 @@ jobs:
       id-token: write # required for npm trusted publishing (OIDC)
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Trusted publishing (OIDC) requires npm >= 11.5.1, which the Node in
       # `.nvmrc` ships, so npm is not upgraded here.
@@ -24,7 +24,7 @@ jobs:
       # write an .npmrc with a placeholder `_authToken`, which npm would use
       # instead of performing the OIDC exchange — breaking trusted publishing.
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -37,7 +37,7 @@ jobs:
       # OIDC trusted publishing (configured on npmjs.com), so no NPM_TOKEN is
       # needed and npm attaches provenance automatically.
       - name: Create release pull request or publish
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
           version: npm run version
           publish: npm run release
