@@ -46,7 +46,6 @@ updates:
       # in `package.json` starts at 0: keep the two in agreement.
       zero-minor:
         patterns:
-          - '@changesets/changelog-github'
           - tsdown
         update-types:
           - minor
